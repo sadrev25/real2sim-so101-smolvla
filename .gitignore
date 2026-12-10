@@ -1,0 +1,27 @@
+# data, datasets, models: these live on Hugging Face, not in git
+data/
+visual_dataset/
+lerobot_dataset/
+lerobot_v3/
+ckpts/
+outputs/
+*.npz
+*.safetensors
+*.mp4
+
+# remove the next line if you want to publish the small residual model
+residual_model.pt
+
+# secrets
+.env
+*token*
+hf_*
+
+# logs / caches
+MUJOCO_LOG.TXT
+__pycache__/
+*.pyc
+train.log
+watch.log
+venv/
+.venv/
