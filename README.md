@@ -93,7 +93,7 @@ Key lessons:
 
 ## Links
 - Dataset: https://huggingface.co/datasets/Sadrev25/so101_duplo_mujoco_456_v3
-- Checkpoints (8k and 12k): https://huggingface.co/Sadrev25/smolvla_so101_duplo_ckpts  *(make public before sharing)*
+- Checkpoints (8k and 12k): https://huggingface.co/Sadrev25/smolvla_so101_duplo_ckpts
 
 ## Reproduce
 ```bash
