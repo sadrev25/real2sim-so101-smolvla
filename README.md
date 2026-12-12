@@ -1,111 +1,188 @@
-# Real-to-Sim SO-101: teleop demos → MuJoCo → fine-tuned SmolVLA
+# Real-to-Sim SO-101: from teleoperation demos to a fine-tuned vision-language-action policy
 
-An end-to-end robot-learning pipeline, built and run on a small budget: 456 real teleoperation demos of an SO-101 arm
-are replayed in MuJoCo, turned into a LeRobot dataset, used to fine-tune **SmolVLA** (450M-parameter vision-language-action
-model) on a rented A100, and evaluated in closed loop in simulation.
+[![docker](https://github.com/sadrev25/real2sim-so101-smolvla/actions/workflows/docker.yml/badge.svg)](https://github.com/sadrev25/real2sim-so101-smolvla/actions/workflows/docker.yml)
+
+An end-to-end robot-learning pipeline, built and run on a small budget. 456 real teleoperation demos of an SO-101 arm are
+replayed in MuJoCo, converted into a LeRobot dataset, used to fine-tune **SmolVLA** (a 450M-parameter vision-language-action
+model) on one rented A100, and evaluated in closed loop in simulation, with the not-fine-tuned model as a control.
 
 ```
 real teleop demos (456) ─▶ MuJoCo replay + learned residual physics ─▶ camera frames, states, actions
-   ─▶ LeRobot v3 dataset (HF Hub) ─▶ SmolVLA fine-tune (rented A100, ~3.2 h, ~$7) ─▶ offline + closed-loop evaluation
+   ─▶ LeRobot v3 dataset (HF Hub) ─▶ SmolVLA fine-tune (1× A100, ~3.2 h, ~$7) ─▶ offline + closed-loop evaluation
 ```
 
 **Task:** sort a Duplo brick into one of three bowls (*normal / marked / discard*), selected by a sentence such as
 "pick the duplo brick and place it in the marked bowl".
 
-> **Status: preliminary, simulation only.** Read [Limitations](#limitations) before drawing conclusions.
+## Highlights
 
-## What was achieved
-
-- **Data pipeline:** 456 real demos → 105,871 frames of 128×128 overhead camera, 6-D joint state and action, replayed in
-  MuJoCo with a learned residual physics correction (sim joint-tracking error 0.92° mean on replayed demos).
-- **Language labels from the data itself:** each episode's target bowl was recovered from the demo's final end-effector
-  position (forward kinematics, clustered into three bowls: 133 normal / 176 marked / 147 discard).
-- **Dataset published** in the current LeRobot v3.0 format.
-- **SmolVLA fine-tuned** for 12,000 steps (batch 64) on one A100 80 GB at ≈0.96 s/step, ≈18 GB VRAM, **≈3.2 h, ≈$7**.
-  Checkpoints saved every 2,000 steps; 8k and 12k were compared.
-- **Evaluation harness:** an offline action-error check and a closed-loop MuJoCo evaluation with a scoring rule that does not
-  depend on when an episode is cut off.
-
-## Results (preliminary)
-
-**Offline** — 27 action chunks from 9 training episodes; mean |error| over the 30-step chunk, joints 1–5, degrees:
-
-| Predictor | Error |
+| | |
 |---|---|
-| SmolVLA, 12k steps | 9.80° |
-| SmolVLA, 8k steps | 10.06° |
-| Hold-still baseline | 13.14° |
-| Mean-action baseline | 22.05° |
+| Data | 456 real demos → 105,871 frames (128×128 overhead camera, 6-D joint state and action) |
+| Sim fidelity | Replayed demos are tracked to **0.92° mean joint error** with a learned residual physics correction |
+| Fine-tuning effect | Offline action error **16.74° → 9.80° (−41%)** compared with the base SmolVLA, which is worse than standing still (13.14°) |
+| Closed loop | The first bowl the arm held matched the instruction in **4 of 6** episodes (chance: 1 in 3) |
+| Cost | One A100 80 GB, **≈3.2 h, ≈$7** for 12,000 steps |
+| Reproducibility | Pinned **Docker image** (CPU, headless): one command downloads the checkpoint and runs the closed-loop evaluation in the same MuJoCo scene. CI builds it and runs a smoke test on every push |
 
-**8k and 12k are indistinguishable** at this sample size (0.26° apart), so 8k would have saved about 1.1 GPU-hours (≈$2.40).
-Changing only the instruction changes the predicted chunk by ≈6.5° on average, so the model does use the language.
+## Results
 
-**Closed loop in MuJoCo, 12k checkpoint, n = 6 episodes (too few for a rate):** the first bowl the arm held for ≥15 steps
-was the target in **4/6** episodes (discard 2/2, normal 1/2, marked 1/2; chance = 1/3; 95% interval ≈ 30–90%).
+### Before vs after fine-tuning (offline)
 
-Evaluation notes, reported for transparency:
-- A "where does the arm end" score gave 2/3 and then 2/6; letting episodes run to 450 steps gave **0/6**. The policy has no learned
-  "stop" (demos end at the bowl), so it drifts after arriving and end-of-episode scoring mostly measured the cut-off time.
-  The dwell-based metric above fixes this.
-- The same start state and sentence gave a success once and a failure once: the policy samples noise when planning.
-  `mujoco_inference.py` seeds it; compare settings only with many episodes.
+Predicted 30-step action chunks compared with the real demo actions: 27 chunks from 9 training episodes, the same chunks for
+every row. Error is the mean absolute difference over joints 1–5, in degrees (lower is better).
 
-**Still to do (TBD):** 30+ episodes per setting; 8k vs 12k; residual correction on vs off; failure analysis.
+| Predictor | Action error | Relative to hold-still | Language sensitivity | Chunk end nearest the correct bowl |
+|---|---|---|---|---|
+| SmolVLA base (not fine-tuned) | 16.74° | 127% | 9.39° | 2/9 |
+| **SmolVLA fine-tuned, 12k steps** | **9.80°** | **75%** | 6.47° | **5/9** |
+| SmolVLA fine-tuned, 8k steps | 10.06° | 77% | 6.78° | 5/9 |
+| Hold-still baseline | 13.14° | 100% | – | – |
+| Mean-action baseline | 22.05° | 168% | – | – |
 
-## Compute, cost and setup (industrial notes)
+- Fine-tuning moved the model from worse than doing nothing to clearly better, and cut the error by 41%.
+- *Language sensitivity* is how much the predicted chunk changes when only the sentence changes. The base model also reacts to
+  the sentence (9.39°), but its output does not move toward the right bowl (2/9, no better than chance at 3/9). After
+  fine-tuning, the sentence steers the arm to the right place more often (5/9).
+- 8k and 12k are indistinguishable at this sample size (0.26° apart); 8k would have saved about 1.1 GPU-hours (≈$2.40).
+
+### Closed loop in MuJoCo
+
+12k checkpoint, 6 episodes, each given one of the three sentences. An episode counts as a success when the **first bowl the arm
+holds for ≥15 steps is the target bowl**.
+
+| Target | Success |
+|---|---|
+| normal | 1/2 |
+| marked | 1/2 |
+| discard | 2/2 |
+| **All** | **4/6** (95% interval ≈ 30–90%; chance = 1/3) |
+
+Six episodes are too few to quote a rate with confidence, so the evaluation scripts are built for larger runs (see
+[Reproduce](#reproduce)): 30+ episodes, a not-fine-tuned control with the same seed, and a paired comparison.
+
+### Evaluation notes
+
+Finding a flaw in my own scoring rule changed the results, so it is documented here:
+- Scoring "where does the arm end" gave 2/3, then 2/6. Letting episodes run longer (450 steps) gave **0/6**, because the policy has
+  no learned "stop" (the demos end at the bowl) and drifts away after arriving. End-of-episode scoring was measuring the cut-off
+  time, not the policy.
+- The dwell-based metric above does not depend on episode length. `--stop-on-dwell` ends an episode once a bowl is reached.
+- The policy samples noise when it plans (flow matching): the same start and sentence gave one success and one failure.
+  `mujoco_inference.py` seeds it, so runs are repeatable and a control run sees identical start poses.
+
+## Compute, cost and setup
 
 | Item | Value |
 |---|---|
 | GPU | 1× A100 SXM 80 GB, rented per second (RunPod), ≈$2.20/h |
 | Speed / memory | ≈0.96 s/step, ≈18 GB VRAM at batch 64 (the GPU, not data loading, is the bottleneck) |
-| Training run | 12,000 steps ≈ 3.2 h ≈ $7 |
-| Not counted | earlier pod time and failed attempts (not measured) |
-| Local machine | 7 GB RAM laptop, CPU only; ≈3 min per 250-step episode, so large sweeps belong on a rented GPU |
+| Training run | 12,000 steps ≈ 3.2 h ≈ $7 (earlier pod time and failed attempts not counted) |
+| Evaluation hardware | 7 GB RAM laptop, CPU only: ≈3 min per 250-step episode, so large sweeps belong on a rented GPU |
 
-The full step-by-step setup, with the problems actually hit and how they were solved, is in **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
-Key lessons:
+The step-by-step setup, with the problems actually hit and how they were solved, is in **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
+Lessons that generalise:
 - Keep the dataset format in step with the library version (LeRobot 0.7 needs v3.0 and Python ≥ 3.12).
-- Never rely on the pod's disk: stream checkpoints to the Hub while training, and stop or terminate the pod automatically.
-- Seed the policy's sampling noise and pick a scoring rule that does not depend on episode length.
-- Keep tokens in environment variables only; use read-only tokens where possible and revoke temporary ones.
+- Never rely on the pod's disk: stream checkpoints to the Hub during training and stop the pod automatically.
+- Seed the policy's sampling noise, and pick a scoring rule that does not depend on episode length.
+- Keep tokens in environment variables only, use read-only tokens where possible, and revoke temporary ones.
 
-## Pipeline scripts
-| Step | Script | What it does |
-|---|---|---|
-| 1 | `replay_demos.py` | Replays each real demo in MuJoCo with the residual correction; records frames, states, actions. |
-| 2 | `rebuild_lerobot_v3.py` | Writes (and optionally pushes) the LeRobot v3.0 dataset with per-episode sentences. |
-| 3 | `finetune_smolvla.sh` | Sets up a Python 3.12 environment on the pod and fine-tunes SmolVLA. |
-| 4 | `watch_and_save.sh` | Uploads checkpoints to the Hub every 10 min; stops the pod when training ends. |
-| 5 | `offline_eval.py` | Predicted vs real action chunks; instruction-sensitivity test. |
-| 6 | `mujoco_inference.py` | Closed-loop rollouts, dwell-based scoring, `--sanity` mode for the sim loop, `--trace` for paths. |
-| 7 | `plot_trace.py` | Top-down plot of end-effector paths against the bowls. |
+## What this demonstrates
+
+- **Data engineering:** real demos → simulation replay → a versioned, published LeRobot dataset, with language labels recovered
+  from the data itself (forward kinematics of each demo's end pose, clustered into three bowls: 133 normal / 176 marked / 147 discard).
+- **Model adaptation:** fine-tuning a vision-language-action model on a new robot, with checkpoints compared and a base-model control.
+- **Evaluation discipline:** baselines, seeding, confidence intervals, and a scoring rule revised after it proved misleading.
+- **Reproducible operations:** scripted GPU setup, automatic checkpoint upload, a documented runbook and cost accounting.
 
 ## Limitations
+
 - **Simulation only.** No policy has run on a real robot.
-- **The gripper joint is a phantom in this MuJoCo model** (no jaw geometry), so bricks are never grasped or lifted. Success is
+- **The gripper joint is a phantom in this MuJoCo model** (no jaw geometry), so bricks are never grasped or lifted. Success means
   trajectory-level sorting (which bowl the arm settles at), **not** pick-and-place.
 - **The bowls look identical and are always in the same place**, and the scene is the same in every episode. The model therefore
-  cannot be identifying bowls by sight; it has learned a mapping from each sentence to a location. Showing visual grounding would
-  need distinctly coloured bowls and a swap test.
-- **The learning rate (1e-5) was not tuned** and is below SmolVLA's default (1e-4). Gains stopped between 8k and 12k steps; whether
-  that is the learning rate or the variability of human demos is untested.
-- Evaluation sample sizes so far are small; treat all rates as indicative.
+  cannot be identifying bowls by sight: it has learned a mapping from each sentence to a location. Showing visual grounding needs
+  distinctly coloured bowls and a swap test.
+- **The learning rate (1e-5) was not tuned** and is below SmolVLA's default (1e-4). Whether the gain stopping between 8k and
+  12k steps comes from the learning rate or from the variability of human demos is untested.
+- The offline comparison uses training episodes, and the closed-loop sample is small (n = 6).
+
+## Next
+
+30+ closed-loop episodes per setting, including the not-fine-tuned control; residual correction on vs off; a learning-rate
+ablation at 1e-4; data-efficiency runs (50 / 100 / 200 / 456 demos); coloured bowls for a visual-grounding test.
+
+## Run it yourself (Docker)
+
+Anyone can run the policy in the same MuJoCo scene, with the same seeded start poses, without installing anything else.
+The image is CPU-only with software rendering (OSMesa), so it needs no GPU or display.
+
+```bash
+docker build -t so101-smolvla-sim .
+
+# 3 closed-loop episodes with the fine-tuned 12k checkpoint (downloaded from the Hub on first run)
+docker run --rm -v "$PWD/out:/out" so101-smolvla-sim eval --episodes 3
+
+# the not-fine-tuned control: same config and normalisation, base weights, same seed
+docker run --rm -v "$PWD/out:/out" so101-smolvla-sim eval --episodes 3 --weights lerobot/smolvla_base --out /out/base.csv
+
+# compare two result files (95% intervals, per-task table, paired sign test)
+docker run --rm -v "$PWD/out:/out" so101-smolvla-sim compare "fine-tuned=/out/results.csv" "base=/out/base.csv"
+```
+
+On a CPU, one control step takes about 0.7-1 s, so an episode of 450 steps takes roughly 5 minutes. Results are written to
+`out/`. Options, GPU use and how to swap in your own checkpoint (`--ckpt`, `--hub-repo`, `--hub-revision`) are in
+[docs/DOCKER.md](docs/DOCKER.md). Versions are pinned in `requirements.txt` (LeRobot 0.7.0, MuJoCo 4.1.0, PyTorch 2.15.0).
+
+This makes the *simulation* result reproducible. It is not evidence of sim-to-real transfer.
+
+## Repository
+
+| Script | What it does |
+|---|---|
+| `replay_demos.py` | Replays each real demo in MuJoCo with the residual correction; records frames, states, actions. |
+| `rebuild_lerobot_v3.py` | Writes (and optionally pushes) the LeRobot v3.0 dataset with per-episode sentences. |
+| `finetune_smolvla.sh` | Sets up a Python 3.12 environment on the pod and fine-tunes SmolVLA. |
+| `watch_and_save.sh` | Uploads checkpoints to the Hub every 10 min and stops the pod when training ends. |
+| `offline_eval.py` | Predicted vs real action chunks; instruction-sensitivity test; `--weights` for a control model. |
+| `mujoco_inference.py` | Closed-loop rollouts, dwell-based scoring, `--sanity` mode for the sim loop, `--weights` for a control, `--trace` for paths. |
+| `compare_results.py` | Turns per-episode CSVs into tables with 95% intervals, per-task results and a paired comparison. |
+| `plot_trace.py` | Top-down plot of end-effector paths against the bowls. |
+| `Dockerfile`, `entrypoint.sh`, `requirements.txt` | Pinned CPU image with `eval` and `compare` commands. |
+| `assets/` | SO-101 scene (MuJoCo Menagerie, Apache-2.0), residual physics model, 456 seeded start poses. |
+| `make_start_states.py`, `prepare_assets.sh` | Rebuild `assets/` from the raw demos. |
+| `.github/workflows/docker.yml` | CI: builds the image and runs a short smoke test. |
+
+## Reproduce
+
+```bash
+python replay_demos.py                                   # needs raw demos + residual_model.pt
+python rebuild_lerobot_v3.py --push                      # build and upload the dataset
+export HF_TOKEN=...                                      # never commit; see docs/RUNBOOK.md
+bash finetune_smolvla.sh                                 # on the GPU pod
+
+CK=<ckpts>/checkpoints/012000/pretrained_model
+
+# offline: fine-tuned vs base model (same config + normalisation, different weights)
+python offline_eval.py --ckpt $CK
+python offline_eval.py --ckpt $CK --weights lerobot/smolvla_base
+
+# closed loop: fine-tuned vs base model, same seed (paired episodes)
+python mujoco_inference.py --ckpt $CK --episodes 30 --substeps 1 --max-steps 450 --stop-on-dwell --out results_ft.csv
+python mujoco_inference.py --ckpt $CK --weights lerobot/smolvla_base \
+    --episodes 30 --substeps 1 --max-steps 450 --stop-on-dwell --out results_base.csv
+python compare_results.py "fine-tuned 12k=results_ft.csv" "base, not fine-tuned=results_base.csv"
+```
+Tested with LeRobot 0.7.0, Python 3.12, MuJoCo 4.1.0. The Docker image pins the same versions.
 
 ## Links
+
 - Dataset: https://huggingface.co/datasets/Sadrev25/so101_duplo_mujoco_456_v3
 - Checkpoints (8k and 12k): https://huggingface.co/Sadrev25/smolvla_so101_duplo_ckpts
 
-## Reproduce
-```bash
-python replay_demos.py                                   # needs raw demos + residual_model.pt
-python rebuild_lerobot_v3.py --push                      # build + upload the dataset
-export HF_TOKEN=...                                      # never commit; see docs/RUNBOOK.md
-bash finetune_smolvla.sh                                 # on the GPU pod
-python offline_eval.py --ckpt <ckpts>/checkpoints/012000/pretrained_model
-python mujoco_inference.py --ckpt <ckpts>/checkpoints/012000/pretrained_model \
-    --episodes 30 --substeps 1 --max-steps 450 --stop-on-dwell --out results.csv
-```
-Tested with LeRobot 0.7.0, Python 3.12, MuJoCo.
-
 ## Acknowledgements
-SmolVLA and LeRobot (Hugging Face), MuJoCo and MuJoCo Menagerie (Google DeepMind).
+
+[SmolVLA](https://huggingface.co/lerobot/smolvla_base) and [LeRobot](https://github.com/huggingface/lerobot) by Hugging Face;
+the SO-101 arm by TheRobotStudio; the SO-101 model from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie).
+
+Author: Mukesh Sadhasivam · [GitHub](https://github.com/sadrev25)
