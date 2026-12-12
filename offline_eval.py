@@ -6,6 +6,8 @@ actions on frames from the training set, and tests whether the language instruct
 Run (lerobot venv, nothing else heavy open - the model needs ~3-4 GB RAM on CPU):
   python offline_eval.py --ckpt ~/robot_learning/so101_mujoco/ckpts/checkpoints/012000/pretrained_model
   python offline_eval.py --ckpt .../008000/pretrained_model --episodes 12
+  # CONTROL (not fine-tuned): weights from the base model, config + normalisation from your checkpoint
+  python offline_eval.py --ckpt .../012000/pretrained_model --weights lerobot/smolvla_base
 
 What you get (all in degrees, lower = better):
   model      : mean |predicted action - real demo action| over the 30-step chunk
@@ -40,6 +42,7 @@ RAD2DEG = 180.0 / np.pi
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", required=True)
+    ap.add_argument("--weights", default=None, help="load model weights from here (e.g. lerobot/smolvla_base) instead of --ckpt; config + processors still come from --ckpt")
     ap.add_argument("--episodes", type=int, default=9, help="how many demo episodes to sample")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
@@ -60,7 +63,7 @@ def main():
 
     cfg = PreTrainedConfig.from_pretrained(ckpt)
     cfg.device = device
-    policy = SmolVLAPolicy.from_pretrained(ckpt, config=cfg).eval()
+    policy = SmolVLAPolicy.from_pretrained(args.weights or ckpt, config=cfg).eval()
     pre, post = make_pre_post_processors(
         policy_cfg=policy.config, pretrained_path=ckpt,
         preprocessor_overrides={"device_processor": {"device": device}},
@@ -125,6 +128,7 @@ def main():
 
     print("\n============ OFFLINE CHECK ============")
     print(f"checkpoint: {args.ckpt}")
+    print(f"weights   : {args.weights or args.ckpt}")
     print(f"samples   : {len(err_model)} chunks from {len(picks)} training episodes")
     print(f"model      mean |action error| : {np.mean(err_model):6.2f} deg")
     print(f"hold-still baseline            : {np.mean(err_hold):6.2f} deg")

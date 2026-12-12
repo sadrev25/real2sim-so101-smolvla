@@ -25,3 +25,4 @@ train.log
 watch.log
 venv/
 .venv/
+!assets/residual_model.pt

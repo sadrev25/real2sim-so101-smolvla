@@ -1,0 +1,16 @@
+.git
+.github
+docs
+results*.csv
+out/
+ckpts/
+data/
+visual_dataset/
+lerobot_*/
+*.npz
+*.mp4
+*.gif
+__pycache__/
+.venv/
+.env
+*token*

@@ -30,6 +30,12 @@ Usage (laptop, lerobot venv active):
   python mujoco_inference.py --ckpt ~/robot_learning/so101_mujoco/ckpts/checkpoints/012000/pretrained_model --episodes 3
   python mujoco_inference.py --ckpt .../008000/pretrained_model --episodes 30 --no-residual
   python mujoco_inference.py --ckpt .../012000/pretrained_model --episodes 30 --video run.gif --video-episodes 1
+
+  # 3) CONTROL: the same pipeline with the NOT-fine-tuned base weights.
+  #    --ckpt still supplies the config + pre/post-processors (your dataset's normalisation), --weights
+  #    supplies the model weights. Same seed => same start poses, so the two runs are paired.
+  python mujoco_inference.py --ckpt .../012000/pretrained_model --weights lerobot/smolvla_base \
+      --episodes 30 --substeps 1 --max-steps 450 --stop-on-dwell --out results_base.csv
 """
 
 import argparse
@@ -46,10 +52,16 @@ import torch.nn as nn
 from PIL import Image
 
 # ── paths / constants ────────────────────────────────────────────────────────
+# Every path can be overridden with an environment variable, so the same script runs on the author's laptop
+# and inside the Docker image (where the scene, residual model and start poses live in /app/assets).
 ROOT = Path.home() / "robot_learning/so101_mujoco"
-XML_PATH = Path.home() / "robot_learning/mujoco_menagerie/robotstudio_so101/inspection_scene.xml"
-RESIDUAL_PATH = ROOT / "residual_model.pt"
-DEMO_DIR = ROOT / "visual_dataset"          # episode_NNN/{states.npy, actions.npy}
+XML_PATH = Path(os.environ.get(
+    "SO101_XML", Path.home() / "robot_learning/mujoco_menagerie/robotstudio_so101/inspection_scene.xml"))
+RESIDUAL_PATH = Path(os.environ.get("SO101_RESIDUAL", ROOT / "residual_model.pt"))
+DEMO_DIR = Path(os.environ.get("SO101_DEMO_DIR", ROOT / "visual_dataset"))   # episode_NNN/{states.npy, actions.npy}
+# 456 x 6 array: the first joint state of every demo (see make_start_states.py). If present it is used instead of
+# the raw demos, which are not needed to evaluate a policy.
+START_STATES = Path(os.environ.get("SO101_START_STATES", ROOT / "start_states.npy"))
 
 IMG_SIZE = 128
 FPS = 30
@@ -203,6 +215,30 @@ def demo_first_state(ep_dir):
     return np.load(os.path.join(ep_dir, "states.npy"))[0].astype(np.float32)
 
 
+def load_start_states():
+    """Start poses for the test episodes: from start_states.npy if it exists, else from the raw demos.
+    Both are in the same (sorted) demo order, so the same --seed gives the same episodes either way."""
+    if START_STATES.exists():
+        arr = np.load(START_STATES).astype(np.float32)
+        print(f"[data] {len(arr)} start poses from {START_STATES}")
+        return arr
+    arr = np.array([demo_first_state(e) for e in list_demos()], dtype=np.float32)
+    print(f"[data] {len(arr)} start poses from the raw demos in {DEMO_DIR}")
+    return arr
+
+
+def resolve_ckpt(args):
+    """Local checkpoint folder, or download one from the Hugging Face Hub."""
+    if args.ckpt:
+        return os.path.expanduser(args.ckpt)
+    from huggingface_hub import snapshot_download
+    root = snapshot_download(repo_id=args.hub_repo, revision=args.hub_revision,
+                             allow_patterns=[f"{args.hub_subdir}/*"])
+    path = str(Path(root) / args.hub_subdir)
+    print(f"[policy] checkpoint downloaded from {args.hub_repo} ({args.hub_revision or 'latest'}): {path}")
+    return path
+
+
 # ── sanity mode: replay DEMO actions through this exact loop (no model) ──────
 def run_sanity(args):
     sim = Sim(use_residual=not args.no_residual, substeps=args.substeps, camera=args.camera)
@@ -232,21 +268,25 @@ def run_sanity(args):
 
 
 # ── policy loading ───────────────────────────────────────────────────────────
-def load_policy(ckpt, device):
+def load_policy(ckpt, device, weights=None):
     from lerobot.configs.policies import PreTrainedConfig
     from lerobot.policies.factory import make_pre_post_processors
     from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
     cfg = PreTrainedConfig.from_pretrained(ckpt)
     cfg.device = device                      # the checkpoint was saved with device=cuda
-    policy = SmolVLAPolicy.from_pretrained(ckpt, config=cfg)
+    # weights: optional other source for the model weights (e.g. 'lerobot/smolvla_base' = NOT fine-tuned).
+    # The config and the pre/post-processors (normalisation statistics) always come from ckpt, so the only
+    # thing that differs between a fine-tuned run and a control run is the weights.
+    policy = SmolVLAPolicy.from_pretrained(weights or ckpt, config=cfg)
     policy.eval()
     pre, post = make_pre_post_processors(
         policy_cfg=policy.config,
         pretrained_path=ckpt,
         preprocessor_overrides={"device_processor": {"device": device}},
     )
-    print(f"[policy] loaded {ckpt}")
+    print(f"[policy] config/processors from {ckpt}")
+    print(f"[policy] weights from {weights or ckpt}")
     print(f"[policy] chunk_size={policy.config.chunk_size}  n_action_steps={policy.config.n_action_steps}  device={device}")
     return policy, pre, post
 
@@ -267,18 +307,19 @@ def policy_action(policy, pre, post, img, state, task):
 # ── real evaluation ──────────────────────────────────────────────────────────
 def run_eval(args):
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    policy, pre, post = load_policy(os.path.expanduser(args.ckpt), device)
+    args.ckpt = resolve_ckpt(args)
+    policy, pre, post = load_policy(args.ckpt, device, weights=args.weights)
     sim = Sim(use_residual=not args.no_residual, substeps=args.substeps, camera=args.camera)
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)      # the policy samples noise (flow matching): seed it for repeatable runs
-    demos = list_demos()
+    starts = load_start_states()
 
     rows, frames_saved = [], 0
     traces = {}
     for ep in range(args.episodes):
         target = BOWLS[ep % 3]
         task = TASKS[ep % 3]
-        start = demo_first_state(demos[rng.integers(len(demos))])
+        start = starts[rng.integers(len(starts))]
         sim.reset(start, brick_jitter=args.brick_jitter, rng=rng)
         policy.reset()
         for p in (pre, post):
@@ -330,6 +371,7 @@ def run_eval(args):
     reach = sum(r["reached_any"] for r in rows)
     print("\n================ SUMMARY ================")
     print(f"checkpoint : {args.ckpt}")
+    print(f"weights    : {args.weights or args.ckpt}")
     print(f"residual   : {'OFF' if args.no_residual else 'ON'}   substeps={sim.substeps}   radius={args.radius} m")
     print(f"success (ended at correct bowl): {succ}/{n} = {succ / n:.0%}")
     print(f"reached target bowl at any time: {reach}/{n} = {reach / n:.0%}")
@@ -362,6 +404,10 @@ def run_eval(args):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", help="path to a .../checkpoints/NNNNNN/pretrained_model folder")
+    ap.add_argument("--hub-repo", default=None, help="download the checkpoint from this Hugging Face repo instead of --ckpt, e.g. Sadrev25/smolvla_so101_duplo_ckpts")
+    ap.add_argument("--hub-subdir", default="checkpoints/012000/pretrained_model", help="folder inside the Hub repo")
+    ap.add_argument("--hub-revision", default=None, help="Hub commit hash or tag to pin (recommended for reproducibility)")
+    ap.add_argument("--weights", default=None, help="load the model WEIGHTS from here instead of --ckpt (e.g. lerobot/smolvla_base for the not-fine-tuned control); config + processors still come from --ckpt")
     ap.add_argument("--episodes", type=int, default=3)
     ap.add_argument("--max-steps", type=int, default=250, help="control steps per episode (demos average ~230)")
     ap.add_argument("--radius", type=float, default=0.04, help="success radius around bowl centre, metres (XY)")
@@ -382,6 +428,6 @@ if __name__ == "__main__":
     if args.sanity:
         run_sanity(args)
     else:
-        if not args.ckpt:
-            raise SystemExit("--ckpt is required (or use --sanity)")
+        if not (args.ckpt or args.hub_repo):
+            raise SystemExit("--ckpt or --hub-repo is required (or use --sanity)")
         run_eval(args)

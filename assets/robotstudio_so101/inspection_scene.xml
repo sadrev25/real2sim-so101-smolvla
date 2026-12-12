@@ -1,0 +1,100 @@
+<mujoco model="inspection_scene">
+  <include file="so101.xml"/>
+
+  <option timestep="0.002" gravity="0 0 -9.81"/>
+
+  <visual>
+    <headlight diffuse="0.7 0.7 0.7" ambient="0.4 0.4 0.4" specular="0.1 0.1 0.1"/>
+    <rgba haze="0.05 0.05 0.08 1"/>
+    <global azimuth="150" elevation="-25"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="flat" rgb1="0.75 0.75 0.78" rgb2="0.75 0.75 0.78" width="512" height="512"/>
+    <texture type="2d" name="floor_tex" builtin="checker" rgb1="0.55 0.55 0.55" rgb2="0.48 0.48 0.48" width="200" height="200"/>
+    <material name="floor_mat" texture="floor_tex" texrepeat="6 6" reflectance="0.1"/>
+    <material name="duplo_red"  rgba="0.85 0.14 0.14 1"/>
+    <material name="duplo_mark" rgba="0.95 0.82 0.0  1"/>
+    <material name="duplo_stud" rgba="0.70 0.10 0.10 1"/>
+    <material name="bowl_body"  rgba="0.28 0.28 0.32 1" reflectance="0.25"/>
+    <material name="label_green"  rgba="0.18 0.72 0.22 1"/>
+    <material name="label_orange" rgba="0.92 0.50 0.08 1"/>
+    <material name="label_red"    rgba="0.85 0.18 0.18 1"/>
+  </asset>
+
+  <worldbody>
+    <light name="key"      pos="0.6 -0.4 1.6" dir="-0.35 0.25 -1" diffuse="0.80 0.80 0.80" specular="0.20 0.20 0.20" castshadow="true"/>
+    <light name="fill"     pos="-0.4 0.5 1.2" dir="0.25 -0.35 -1" diffuse="0.35 0.38 0.45" specular="0 0 0"/>
+    <light name="overhead" pos="0.30 0.0 1.9" dir="0 0 -1" directional="true" diffuse="0.55 0.55 0.55"/>
+    <geom name="floor" size="0 0 0.05" type="plane" material="floor_mat"/>
+    <geom name="workspace" type="box" size="0.375 0.38 0.006" pos="0.325 0 -0.006" rgba="0.93 0.93 0.93 1" contype="1" conaffinity="1"/>
+    <camera name="overhead_cam" pos="0.30 0.0 0.80" xyaxes="1 0 0 0 1 0" fovy="55"/>
+    <camera name="side_cam" pos="-0.25 -0.60 0.55" xyaxes="0.87 0.5 0 -0.25 0.43 0.87" fovy="50"/>
+
+    <body name="duplo_n1" pos="0.22 -0.144 0.0055">
+      <freejoint/>
+      <geom type="box" size="0.016 0.016 0.0055" material="duplo_red" mass="0.020" friction="1.2 0.05 0.01" condim="4" contype="1" conaffinity="1"/>
+      <geom type="cylinder" size="0.004 0.002" pos=" 0.008  0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos="-0.008  0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos=" 0.008 -0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos="-0.008 -0.008 0.0075" material="duplo_stud"/>
+    </body>
+
+    <body name="duplo_n2" pos="0.22 -0.06 0.0055">
+      <freejoint/>
+      <geom type="box" size="0.016 0.016 0.0055" material="duplo_red" mass="0.020" friction="1.2 0.05 0.01" condim="4" contype="1" conaffinity="1"/>
+      <geom type="cylinder" size="0.004 0.002" pos=" 0.008  0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos="-0.008  0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos=" 0.008 -0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos="-0.008 -0.008 0.0075" material="duplo_stud"/>
+    </body>
+
+    <body name="duplo_m1" pos="0.31 0.00 0.0055">
+      <freejoint/>
+      <geom type="box" size="0.016 0.016 0.0055" material="duplo_red" mass="0.020" friction="1.2 0.05 0.01" condim="4" contype="1" conaffinity="1"/>
+      <geom type="cylinder" size="0.0065 0.0001" pos="0 0 0.0057" material="duplo_mark"/>
+      <geom type="cylinder" size="0.004 0.002" pos=" 0.008  0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos="-0.008  0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos=" 0.008 -0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos="-0.008 -0.008 0.0075" material="duplo_stud"/>
+    </body>
+
+    <body name="duplo_m2" pos="0.22 0.00 0.0055">
+      <freejoint/>
+      <geom type="box" size="0.016 0.016 0.0055" material="duplo_red" mass="0.020" friction="1.2 0.05 0.01" condim="4" contype="1" conaffinity="1"/>
+      <geom type="cylinder" size="0.0065 0.0001" pos="0 0 0.0057" material="duplo_mark"/>
+      <geom type="cylinder" size="0.004 0.002" pos=" 0.008  0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos="-0.008  0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos=" 0.008 -0.008 0.0075" material="duplo_stud"/>
+      <geom type="cylinder" size="0.004 0.002" pos="-0.008 -0.008 0.0075" material="duplo_stud"/>
+    </body>
+
+    <body name="bowl_normal" pos="0.222 -0.209 0">
+      <geom type="box" size="0.070 0.070 0.004" pos="0 0 0.004" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.070 0.004 0.027" pos="0  0.074 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.070 0.004 0.027" pos="0 -0.074 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.004 0.074 0.027" pos="-0.074 0 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.004 0.074 0.027" pos=" 0.074 0 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.030 0.001 0.010" pos="0 0.076 0.040" material="label_green"/>
+    </body>
+
+    <body name="bowl_marked" pos="0.235 -0.108 0">
+      <geom type="box" size="0.070 0.070 0.004" pos="0 0 0.004" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.070 0.004 0.027" pos="0  0.074 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.070 0.004 0.027" pos="0 -0.074 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.004 0.074 0.027" pos="-0.074 0 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.004 0.074 0.027" pos=" 0.074 0 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.030 0.001 0.010" pos="0 0.076 0.040" material="label_orange"/>
+    </body>
+
+    <body name="bowl_discard" pos="0.220 -0.042 0">
+      <geom type="box" size="0.070 0.070 0.004" pos="0 0 0.004" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.070 0.004 0.027" pos="0  0.074 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.070 0.004 0.027" pos="0 -0.074 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.004 0.074 0.027" pos="-0.074 0 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.004 0.074 0.027" pos=" 0.074 0 0.031" material="bowl_body" contype="1" conaffinity="1"/>
+      <geom type="box" size="0.030 0.001 0.010" pos="0 0.076 0.040" material="label_red"/>
+    </body>
+
+  </worldbody>
+</mujoco>
