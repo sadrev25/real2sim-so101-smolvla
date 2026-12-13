@@ -2,9 +2,11 @@
 
 [![docker](https://github.com/sadrev25/real2sim-so101-smolvla/actions/workflows/docker.yml/badge.svg)](https://github.com/sadrev25/real2sim-so101-smolvla/actions/workflows/docker.yml)
 
-An end-to-end robot-learning pipeline, built and run on a small budget. 456 real teleoperation demos of an SO-101 arm are
-replayed in MuJoCo, converted into a LeRobot dataset, used to fine-tune **SmolVLA** (a 450M-parameter vision-language-action
-model) on one rented A100, and evaluated in closed loop in simulation, with the not-fine-tuned model as a control.
+A data-to-policy pipeline for a robot arm, built and run on a small budget. 456 real teleoperation demos of an SO-101 arm are
+replayed in MuJoCo with a learned physics correction, converted into a LeRobot dataset, used to post-train **SmolVLA** (a
+450M-parameter vision-language-action model) on one rented A100, and evaluated in closed loop against a not-fine-tuned control.
+The policy runs behind a seeded, scripted evaluation loop and ships as a pinned Docker image, so the results can be reproduced
+by anyone.
 
 ```
 real teleop demos (456) ─▶ MuJoCo replay + learned residual physics ─▶ camera frames, states, actions
@@ -71,6 +73,22 @@ Finding a flaw in my own scoring rule changed the results, so it is documented h
 - The policy samples noise when it plans (flow matching): the same start and sentence gave one success and one failure.
   `mujoco_inference.py` seeds it, so runs are repeatable and a control run sees identical start poses.
 
+## Problems met and how they were debugged
+
+The numbers above exist because of these fixes. Each row is a real failure, how it was found, and what changed.
+
+| Problem | How it showed up | How it was debugged | Fix and effect |
+|---|---|---|---|
+| **Replayed demos did not match the real arm** | Simulated joints drifted from the recorded joint trajectories | Swept the physics sub-steps per control step and measured joint error on replayed demos: 1 sub-step gave 0.92°, 5 gave 1.14°, 17 gave 1.67° | 1 sub-step plus a learned residual correction: **0.92° mean joint error** on replay |
+| **The gripper cannot grasp** | No brick was ever lifted, whatever the policy did | Inspected the MuJoCo model: the gripper joint has no jaw geometry, so contact and friction never act on the brick | Defined success at the trajectory level (which bowl the arm settles in) and stated it in the README, rather than reporting a pick-and-place rate that the sim cannot produce |
+| **The scoring rule was measuring the cut-off time** | "Where does the arm end" gave 2/3, then 2/6; letting episodes run to 450 steps gave 0/6 | Plotted end-effector paths against the bowl positions (`plot_trace.py`): the arm reached the right bowl, then drifted away, because the demos end at the bowl and the policy never learned to stop | Dwell-based metric (first bowl held for 15 steps) with `--stop-on-dwell`: independent of episode length, **4/6** |
+| **Same start, same sentence, different result** | One success and one failure for identical inputs | Recognised that flow matching samples noise at inference | Seeded the sampler, so runs are repeatable and a control run sees identical start poses |
+| **Is the "base model" control really a different model?** | A control that silently loads the same weights would show no difference | Ran the control offline first and checked that its error (16.74°) differs from the fine-tuned model (9.80°) | `--weights` loads other weights under the same config and normalisation; paired comparison with a sign test |
+| **Training data and library version disagreed** | The fine-tuning job rejected the dataset | Read the LeRobot 0.7 loader: it needs dataset format v3.0 and Python 3.12 | Rebuilt the dataset as v3.0 and pinned the environment |
+| **A rented GPU is easy to lose** | Pod storage and run time are not guaranteed | Planned for it | Checkpoints stream to the Hub every 10 min and the pod stops itself when training ends |
+| **Evaluation on a 7 GB laptop** | Process killed by the out-of-memory killer | Checked memory use per process | Freed memory before long runs; large sweeps are scripted to run unattended |
+| **Docker image looked fine locally and was not portable** | A scene file contained an absolute path to my home directory; `.gitignore` would have excluded `residual_model.pt` from the image | Grepped the assets for absolute paths and ran `git check-ignore` on every file the image needs, before building | Relative include, an explicit un-ignore rule, pinned versions, and CI that builds the image and runs a smoke test on every push |
+
 ## Compute, cost and setup
 
 | Item | Value |
@@ -89,15 +107,19 @@ Lessons that generalise:
 
 ## What this demonstrates
 
-- **Data engineering:** real demos → simulation replay → a versioned, published LeRobot dataset, with language labels recovered
-  from the data itself (forward kinematics of each demo's end pose, clustered into three bowls: 133 normal / 176 marked / 147 discard).
-- **Model adaptation:** fine-tuning a vision-language-action model on a new robot, with checkpoints compared and a base-model control.
-- **Evaluation discipline:** baselines, seeding, confidence intervals, and a scoring rule revised after it proved misleading.
-- **Reproducible operations:** scripted GPU setup, automatic checkpoint upload, a documented runbook and cost accounting.
+- **Post-training a VLA:** fine-tuning SmolVLA on a new robot and a new language-conditioned task, with a base-model control and a
+  41% reduction in offline action error.
+- **Data engineering:** real demos to a versioned, published LeRobot dataset, with language labels recovered from the data itself
+  (forward kinematics of each demo's end pose, clustered into three bowls: 133 normal / 176 marked / 147 discard).
+- **Physics fidelity work:** choosing sub-step settings from measurement and adding a learned residual correction (0.92°).
+- **Evaluation that holds up:** baselines, seeding, confidence intervals, paired tests, and a scoring rule that was revised after
+  it proved misleading.
+- **Deployment hygiene:** a scripted GPU setup, automatic checkpoint upload, a pinned container with CI, and a documented runbook
+  with cost accounting.
 
-## Limitations
+## Scope and known limits
 
-- **Simulation only.** No policy has run on a real robot.
+- **Scope:** every rollout runs in the MuJoCo scene; no physical robot is involved in this project.
 - **The gripper joint is a phantom in this MuJoCo model** (no jaw geometry), so bricks are never grasped or lifted. Success means
   trajectory-level sorting (which bowl the arm settles at), **not** pick-and-place.
 - **The bowls look identical and are always in the same place**, and the scene is the same in every episode. The model therefore
